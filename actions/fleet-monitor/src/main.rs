@@ -479,7 +479,7 @@ impl Action for FleetProjectAction {
 
 #[tokio::main]
 async fn main() -> OpenActionResult<()> {
-    let core = Arc::new(Core::new("http://127.0.0.1:3000".to_string()));
+    let core = Arc::new(Core::new("http://127.0.0.1:3847".to_string()));
 
     // Spawn background poller to keep button metrics up-to-date
     let poller_core = Arc::clone(&core);

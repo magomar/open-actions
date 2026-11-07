@@ -20,7 +20,7 @@
   let isRunning = $state(false);
 
   const defaults = {
-    apiUrl: "http://127.0.0.1:3000",
+    apiUrl: "http://127.0.0.1:3847",
     projectId: "",
     fixedProjectId: "",
     refreshIntervalSecs: 10,
@@ -185,7 +185,7 @@
         value={settings.apiUrl}
         oninput={(e) => update("apiUrl", (e.target as HTMLInputElement).value)}
       />
-      <span class="hint">Default local daemon is http://127.0.0.1:3000</span>
+      <span class="hint">Default local daemon is http://127.0.0.1:3847</span>
     </div>
     <div class="row" style="margin-top: 8px;">
       <button type="button" class="btn" onclick={requestSync}>

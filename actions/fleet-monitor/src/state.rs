@@ -241,7 +241,7 @@ impl<'de> Deserialize<'de> for GlobalActionSettings {
             .get("apiUrl")
             .or_else(|| v.get("api_url"))
             .and_then(Value::as_str)
-            .unwrap_or("http://127.0.0.1:3000")
+            .unwrap_or("http://127.0.0.1:3847")
             .to_string();
 
         let refresh_interval_secs = v
@@ -323,7 +323,7 @@ impl<'de> Deserialize<'de> for ProjectActionSettings {
             .get("apiUrl")
             .or_else(|| v.get("api_url"))
             .and_then(Value::as_str)
-            .unwrap_or("http://127.0.0.1:3000")
+            .unwrap_or("http://127.0.0.1:3847")
             .to_string();
 
         let project_id = v
@@ -379,7 +379,7 @@ impl<'de> Deserialize<'de> for ProjectActionSettings {
 }
 
 fn default_api_url() -> String {
-    "http://127.0.0.1:3000".to_string()
+    "http://127.0.0.1:3847".to_string()
 }
 
 #[cfg(test)]
@@ -478,7 +478,7 @@ mod tests {
     #[test]
     fn test_deserialize_project_action_settings_with_both_fields() {
         let json =
-            r#"{"apiUrl":"http://127.0.0.1:3000","fixedProjectId":"fleet","projectId":"fleet"}"#;
+            r#"{"apiUrl":"http://127.0.0.1:3847","fixedProjectId":"fleet","projectId":"fleet"}"#;
         let res: Result<ProjectActionSettings, _> = serde_json::from_str(json);
         assert!(res.is_ok(), "Deserialization failed: {:?}", res);
     }
@@ -487,7 +487,7 @@ mod tests {
     fn test_deserialize_global_action_settings() {
         // Default empty object
         let res: GlobalActionSettings = serde_json::from_str("{}").unwrap();
-        assert_eq!(res.api_url, "http://127.0.0.1:3000");
+        assert_eq!(res.api_url, "http://127.0.0.1:3847");
         assert_eq!(res.refresh_interval_secs, 10);
 
         // Numeric interval
