@@ -59,6 +59,14 @@ impl Settings {
     }
 }
 
+fn error_status_label(status_code: Option<reqwest::StatusCode>) -> &'static str {
+    if status_code == Some(reqwest::StatusCode::UNAUTHORIZED) {
+        "Key expired"
+    } else {
+        "Error"
+    }
+}
+
 fn next_metric(index: &mut usize) -> Metric {
     let metric = Metric::ALL[*index % Metric::ALL.len()];
     *index = (*index + 1) % Metric::ALL.len();
@@ -178,8 +186,10 @@ impl Core {
                     .set_image(Some(image(metric, usage.percent(metric))), None)
                     .await
             }
-            Err(_) => {
-                instance.set_image(Some(status("Error")), None).await?;
+            Err(err) => {
+                instance
+                    .set_image(Some(status(error_status_label(err.status()))), None)
+                    .await?;
                 instance.show_alert().await
             }
         }
@@ -448,5 +458,18 @@ mod tests {
         // Cache hit within TTL
         let fetched = core.fetch_usage("cached-key", false).await.unwrap();
         assert_eq!(fetched, usage);
+    }
+
+    #[test]
+    fn maps_unauthorized_error_to_key_expired_label() {
+        assert_eq!(
+            error_status_label(Some(reqwest::StatusCode::UNAUTHORIZED)),
+            "Key expired"
+        );
+        assert_eq!(
+            error_status_label(Some(reqwest::StatusCode::INTERNAL_SERVER_ERROR)),
+            "Error"
+        );
+        assert_eq!(error_status_label(None), "Error");
     }
 }
