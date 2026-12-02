@@ -300,6 +300,7 @@ pub async fn fetch(port: u16, csrf_token: &str) -> Result<UserStatusResponse, re
         .header("Content-Type", "application/json")
         .header("Connect-Protocol-Version", "1")
         .header("X-Codeium-Csrf-Token", csrf_token)
+        .header("x-antigravity-csrf-token", csrf_token)
         .json(&serde_json::json!({
             "metadata": {
                 "ideName": "antigravity",

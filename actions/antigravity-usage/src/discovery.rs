@@ -1,5 +1,12 @@
 // specs/005_antigravity_usage.md
-use std::{collections::HashSet, fs, path::PathBuf, time::Duration};
+use std::{
+    collections::HashSet,
+    fs,
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime},
+};
+
+use serde::Deserialize;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConnectionInfo {
@@ -7,9 +14,47 @@ pub struct ConnectionInfo {
     pub csrf_token: String,
 }
 
-/// Discovers the active Antigravity Language Server on Linux by scanning /proc,
-/// extracting the CSRF token and listening ports, and verifying responsiveness.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct DaemonDiscovery {
+    pub pid: u32,
+    #[serde(rename = "httpsPort", alias = "https_port", default)]
+    pub https_port: Option<u16>,
+    #[serde(rename = "httpPort", alias = "http_port", default)]
+    pub http_port: Option<u16>,
+    #[serde(rename = "csrfToken", alias = "csrf_token", default)]
+    pub csrf_token: String,
+}
+
+/// Discovers the active Antigravity Language Server on Linux.
+///
+/// Prefers the daemon discovery JSON files written by Antigravity 2.x under
+/// `~/.gemini/antigravity/daemon/*.json` (filtering to live language_server PIDs),
+/// then falls back to scanning `/proc` command lines for `--csrf_token`.
 pub async fn discover_connection() -> Option<ConnectionInfo> {
+    if let Some(dir) = default_daemon_dir() {
+        for entry in find_daemon_entries(&dir) {
+            if !is_live_antigravity_pid(entry.pid) {
+                continue;
+            }
+            if let Some(port) = entry.https_port.filter(|&p| p > 0)
+                && verify_port(port, &entry.csrf_token).await
+            {
+                return Some(ConnectionInfo {
+                    port,
+                    csrf_token: entry.csrf_token,
+                });
+            }
+            for port in find_listening_ports(entry.pid) {
+                if verify_port(port, &entry.csrf_token).await {
+                    return Some(ConnectionInfo {
+                        port,
+                        csrf_token: entry.csrf_token,
+                    });
+                }
+            }
+        }
+    }
+
     let candidates = find_antigravity_candidates()?;
     for (pid, csrf_token) in candidates {
         let ports = find_listening_ports(pid);
@@ -20,6 +65,59 @@ pub async fn discover_connection() -> Option<ConnectionInfo> {
         }
     }
     None
+}
+
+/// Returns `~/.gemini/antigravity/daemon` if `HOME` is set.
+pub fn default_daemon_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".gemini/antigravity/daemon"))
+}
+
+/// Reads valid daemon discovery JSON files from `dir`, sorted newest-first by mtime.
+pub fn find_daemon_entries(dir: &Path) -> Vec<DaemonDiscovery> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+
+    let mut parsed: Vec<(SystemTime, DaemonDiscovery)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(content) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(mut discovery) = serde_json::from_str::<DaemonDiscovery>(&content) else {
+            continue;
+        };
+        let trimmed = discovery.csrf_token.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        discovery.csrf_token = trimmed.to_string();
+
+        let mtime = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+        parsed.push((mtime, discovery));
+    }
+
+    parsed.sort_by_key(|b| std::cmp::Reverse(b.0));
+    parsed.into_iter().map(|(_, d)| d).collect()
+}
+
+/// Verifies that `pid` is currently running and its `/proc/<pid>/cmdline` belongs
+/// to an Antigravity language server process.
+pub fn is_live_antigravity_pid(pid: u32) -> bool {
+    let cmdline_path = PathBuf::from(format!("/proc/{pid}/cmdline"));
+    match fs::read(cmdline_path) {
+        Ok(bytes) => {
+            let cmdline = String::from_utf8_lossy(&bytes);
+            is_antigravity_language_server(&cmdline)
+        }
+        Err(_) => false,
+    }
 }
 
 /// Verifies whether the specified port and CSRF token respond to the Antigravity Language Server API.
@@ -42,6 +140,7 @@ pub async fn verify_port(port: u16, csrf_token: &str) -> bool {
         .header("Content-Type", "application/json")
         .header("Connect-Protocol-Version", "1")
         .header("X-Codeium-Csrf-Token", csrf_token)
+        .header("x-antigravity-csrf-token", csrf_token)
         .json(&serde_json::json!({
             "metadata": {
                 "ideName": "antigravity",
@@ -277,9 +376,54 @@ mod tests {
         assert_eq!(ports, vec![41719]);
     }
 
+    #[test]
+    fn parses_daemon_discovery_files_and_skips_invalid() {
+        let dir = std::env::temp_dir().join(format!(
+            "antigravity_usage_daemon_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        fs::write(
+            dir.join("hub_34921.json"),
+            r#"{"pid":11916,"httpsPort":38423,"httpPort":34921,"lsVersion":"2.37.0","csrfToken":"tok-1"}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("hub_empty.json"),
+            r#"{"pid":99999,"httpsPort":12345,"csrfToken":"   "}"#,
+        )
+        .unwrap();
+        fs::write(dir.join("corrupt.json"), "not json").unwrap();
+        fs::write(dir.join("notes.txt"), r#"{"pid":1,"csrfToken":"ignored"}"#).unwrap();
+
+        let entries = find_daemon_entries(&dir);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].pid, 11916);
+        assert_eq!(entries[0].https_port, Some(38423));
+        assert_eq!(entries[0].http_port, Some(34921));
+        assert_eq!(entries[0].csrf_token, "tok-1");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test]
     async fn live_discovery_finds_antigravity_if_running() {
-        // If Antigravity is running, discovery should find the connection
+        // Check daemon discovery files first (Antigravity 2.x)
+        if let Some(dir) = default_daemon_dir() {
+            let live: Vec<_> = find_daemon_entries(&dir)
+                .into_iter()
+                .filter(|entry| is_live_antigravity_pid(entry.pid))
+                .collect();
+            if let Some(entry) = live.first() {
+                assert!(!entry.csrf_token.is_empty());
+                assert!(entry.https_port.is_some_and(|p| p > 0));
+                return;
+            }
+        }
+
+        // Fallback: legacy /proc cmdline discovery
         if let Some(candidates) = find_antigravity_candidates() {
             assert!(!candidates.is_empty());
             let (pid, token) = &candidates[0];
